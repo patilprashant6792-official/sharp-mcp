@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using ModelContextProtocol.Server;
 using NuGet.Configuration;
 using NuGetExplorer.Services;
+using NuGetExplorer.Services.Indexing;
 using StackExchange.Redis;
 using System;
 using System.Threading.RateLimiting;
@@ -71,7 +72,6 @@ builder.Services.AddSingleton<INuGetPackageExplorer>(sp =>
     var logger = sp.GetRequiredService<ILogger<NuGetPackageExplorer>>();
     return new NuGetPackageExplorer(loader, logger);
 });
-builder.Services.AddSingleton<NuGetIntelliSenseExplorer>();
 
 
 
@@ -139,6 +139,13 @@ builder.Services.AddHostedService(sp =>
 
 // Replace MemoryPackageMetadataCache with Redis
 builder.Services.AddSingleton<IPackageMetadataCache, RedisPackageMetadataCache>();
+
+// ── NuGet symbol index (ranked retrieval over Redis Query Engine) ──────────
+builder.Services.Configure<SymbolIndexOptions>(
+    builder.Configuration.GetSection(SymbolIndexOptions.SectionName));
+builder.Services.AddSingleton<ISymbolIndexStore, RedisSymbolIndexStore>();
+builder.Services.AddSingleton<SymbolDocumentFactory>();
+builder.Services.AddSingleton<INuGetSymbolService, NuGetSymbolService>();
 
 
 // MCP Server

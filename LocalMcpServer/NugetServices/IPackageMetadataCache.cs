@@ -10,6 +10,9 @@ public interface IPackageMetadataCache
 
 public class PackageMetadata
 {
+    /// <summary>Concrete version this metadata was extracted from. Empty on cache entries written before this field existed.</summary>
+    public string ResolvedVersion { get; set; } = string.Empty;
+
     public List<string> Namespaces { get; set; } = new();
     public Dictionary<string, NamespaceMetadata> MetadataByNamespace { get; set; } = new();
 }

@@ -202,7 +202,7 @@ public class NuGetPackageLoader : INuGetPackageLoader
 
         _logger.LogInformation("Loaded {Count} dependency assemblies for resolution", allDependencyAssemblies.Count);
 
-        var metadata = new PackageMetadata();
+        var metadata = new PackageMetadata { ResolvedVersion = resolvedVersion.ToString() };
 
         foreach (var assemblyPath in assemblies)
         {
