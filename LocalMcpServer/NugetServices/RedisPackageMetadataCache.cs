@@ -84,6 +84,18 @@ public class RedisPackageMetadataCache : IPackageMetadataCache, IDisposable
     public void Set(string key, PackageMetadata metadata)
         => SetAsync(key, metadata).GetAwaiter().GetResult();
 
+    public async Task RemoveAsync(string key)
+    {
+        try
+        {
+            await _db.KeyDeleteAsync(key);
+        }
+        catch (RedisException ex)
+        {
+            _logger.LogWarning(ex, "Redis delete failed for key {Key}", key);
+        }
+    }
+
     public void Dispose()
     {
         // Multiplexer lifetime is managed by DI (registered as singleton externally).

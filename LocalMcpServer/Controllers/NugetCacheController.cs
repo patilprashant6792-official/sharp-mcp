@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Mvc;
+using NuGetExplorer.Services.Indexing;
 using StackExchange.Redis;
 
 namespace MCP.Host.Controllers;
@@ -12,14 +13,17 @@ public class NugetCacheController : ControllerBase
     private const string KeyPattern = "*@*@*";
 
     private readonly IConnectionMultiplexer _redis;
+    private readonly ISymbolIndexStore _symbolStore;
     private readonly ILogger<NugetCacheController> _logger;
 
     public NugetCacheController(
         IConnectionMultiplexer redis,
+        ISymbolIndexStore symbolStore,
         ILogger<NugetCacheController> logger)
     {
-        _redis  = redis  ?? throw new ArgumentNullException(nameof(redis));
-        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _redis       = redis       ?? throw new ArgumentNullException(nameof(redis));
+        _symbolStore = symbolStore ?? throw new ArgumentNullException(nameof(symbolStore));
+        _logger      = logger      ?? throw new ArgumentNullException(nameof(logger));
     }
 
     /// <summary>List all cached NuGet packages with remaining TTL</summary>
@@ -48,7 +52,12 @@ public class NugetCacheController : ControllerBase
         }
     }
 
-    /// <summary>Delete a single cached package by its full cache key</summary>
+    /// <summary>
+    /// Delete a single cached package by its full cache key. Also drops the corresponding
+    /// symbol-index entry (Redis keys prefixed "nidx:") — the two caches live under entirely
+    /// different key schemes ("@" vs ":"-delimited), so deleting only this one leaves a stale
+    /// symbol index that keeps serving old results with no visible sign anything was cleared.
+    /// </summary>
     [HttpDelete("{key}")]
     public async Task<IActionResult> DeleteEntry(string key)
     {
@@ -59,7 +68,11 @@ public class NugetCacheController : ControllerBase
             if (!deleted)
                 return NotFound(new { error = $"Cache key '{key}' not found" });
 
-            _logger.LogInformation("NuGet cache entry deleted: {Key}", key);
+            var symbolsDropped = await DropSymbolIndexFor(key);
+
+            _logger.LogInformation(
+                "NuGet cache entry deleted: {Key} ({SymbolsDropped} symbol-index entries also dropped)",
+                key, symbolsDropped);
             return NoContent();
         }
         catch (Exception ex)
@@ -69,7 +82,7 @@ public class NugetCacheController : ControllerBase
         }
     }
 
-    /// <summary>Clear all NuGet package cache entries</summary>
+    /// <summary>Clear all NuGet package cache entries, including their symbol-index counterparts.</summary>
     [HttpDelete]
     public async Task<IActionResult> ClearAll()
     {
@@ -80,16 +93,47 @@ public class NugetCacheController : ControllerBase
             var keys   = server.Keys(pattern: KeyPattern).ToArray();
 
             if (keys.Length == 0)
-                return Ok(new { cleared = 0 });
+                return Ok(new { cleared = 0, symbolsDropped = 0 });
 
             var deleted = await db.KeyDeleteAsync(keys);
-            _logger.LogInformation("NuGet cache cleared: {Count} entries removed", deleted);
-            return Ok(new { cleared = (int)deleted });
+
+            var symbolsDropped = 0L;
+            foreach (var k in keys)
+            {
+                symbolsDropped += await DropSymbolIndexFor((string)k!);
+            }
+
+            _logger.LogInformation(
+                "NuGet cache cleared: {Count} entries removed, {SymbolsDropped} symbol-index entries dropped",
+                deleted, symbolsDropped);
+            return Ok(new { cleared = (int)deleted, symbolsDropped });
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to clear NuGet cache");
             return StatusCode(500, new { error = "Failed to clear cache" });
+        }
+    }
+
+    /// <summary>
+    /// Best-effort: parses a metadata-cache key back into packageId/version/framework and drops
+    /// the matching symbol-index entry. Failure here must never fail the caller's cache-clear
+    /// request — the metadata cache is already gone at this point regardless.
+    /// </summary>
+    private async Task<long> DropSymbolIndexFor(string metadataCacheKey)
+    {
+        try
+        {
+            var parts = metadataCacheKey.Split('@');
+            if (parts.Length < 3) return 0;
+
+            var pkgVerTag = RedisSymbolKeys.PkgVerTag(parts[0], parts[1], parts[2]);
+            return await _symbolStore.DropPackageAsync(pkgVerTag);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to drop symbol-index entry for metadata key {Key}", metadataCacheKey);
+            return 0;
         }
     }
 

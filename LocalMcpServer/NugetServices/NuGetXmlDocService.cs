@@ -1,4 +1,5 @@
-﻿using System.Text;
+﻿using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.Extensions.Logging;
@@ -189,10 +190,46 @@ public class NuGetXmlDocService : INuGetXmlDocCache
                     var cref = child.Attribute("cref")?.Value ?? child.Attribute("href")?.Value;
                     if (!string.IsNullOrWhiteSpace(cref))
                     {
-                        // "T:System.String" → "String"
+                        // Strip the member-kind prefix ("T:", "M:", "P:", "F:", "E:", "N:") FIRST,
+                        // while it is still anchored at position 0 — doing this after splitting on
+                        // the last '.' (the old behaviour) meant TrimStart('T','M','P','F','E',':')
+                        // ran against the real member name instead of the prefix, silently eating
+                        // the leading letter of any member starting with T/M/P/F/E, e.g.
+                        // "P:Ns.Type.Property" -> "Property" -> TrimStart -> "roperty".
+                        if (cref.Length > 2 && cref[1] == ':')
+                        {
+                            cref = cref[2..];
+                        }
+                        // "System.String" → "String"
                         var short_ = cref.Contains('.') ? cref[(cref.LastIndexOf('.') + 1)..] : cref;
-                        short_ = short_.TrimStart('T', 'M', 'P', 'F', 'E', ':');
                         sb.Append(short_);
+                    }
+                    else
+                    {
+                        // <see langword="false"/> etc. have neither cref nor href.
+                        var langword = child.Attribute("langword")?.Value;
+                        if (!string.IsNullOrWhiteSpace(langword))
+                        {
+                            sb.Append(langword);
+                        }
+                        else
+                        {
+                            // Last-resort fallback for any <see>/<seealso> variant that carries
+                            // none of cref/href/langword (e.g. a doc-generator-specific attribute,
+                            // or plain inner text like <see>Stream</see> instead of a self-closing
+                            // reference tag). Previously this branch appended nothing, which is how
+                            // "...set stream to false in <see ...>." silently collapsed to "...in ."
+                            // with no visible sign anything had been dropped. Try the element's own
+                            // text content first, then fall back to its first attribute value —
+                            // either is strictly more useful to a reader than silence.
+                            var fallback = !string.IsNullOrWhiteSpace(child.Value)
+                                ? child.Value
+                                : child.Attributes().Select(a => a.Value).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+                            if (!string.IsNullOrWhiteSpace(fallback))
+                            {
+                                sb.Append(fallback);
+                            }
+                        }
                     }
                 }
                 else if (child.Name.LocalName == "paramref" || child.Name.LocalName == "typeparamref")

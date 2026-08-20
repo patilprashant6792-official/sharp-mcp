@@ -7,5 +7,7 @@ public interface INuGetPackageLoader
         string? version = null,
         string? targetFramework = null,
         bool includePrerelease = false,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool forceRefresh = false,
+        IReadOnlyList<string>? additionalPackageIds = null);
 }

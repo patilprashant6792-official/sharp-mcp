@@ -35,4 +35,10 @@ public class MemoryPackageMetadataCache : IPackageMetadataCache
         _cache.Set(key, metadata, _cacheOptions);
         return Task.CompletedTask;
     }
+
+    public Task RemoveAsync(string key)
+    {
+        _cache.Remove(key);
+        return Task.CompletedTask;
+    }
 }

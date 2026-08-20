@@ -6,6 +6,14 @@ public interface IPackageMetadataCache
     void Set(string key, PackageMetadata metadata);
     Task<PackageMetadata?> TryGetAsync(string key);
     Task SetAsync(string key, PackageMetadata metadata);
+
+    /// <summary>
+    /// Evicts a single key, if present. Used when a pinned-version forceRefresh must not leave
+    /// a mismatched "latest" alias behind — overwriting that alias with the pinned version's data
+    /// would be actively wrong if the pinned version isn't actually the latest, so eviction (forcing
+    /// the next unpinned load to re-resolve and repopulate correctly) is the only safe option.
+    /// </summary>
+    Task RemoveAsync(string key);
 }
 
 public class PackageMetadata

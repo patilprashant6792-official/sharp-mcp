@@ -482,6 +482,13 @@ public sealed class SymbolDocumentFactory
         var name = typeName;
         var tick = name.IndexOf('`');
         if (tick > 0) name = name[..tick];
+        // TypeName now comes pre-rendered through SimplifyTypeName ("SyntaxList<T>" rather
+        // than the raw "SyntaxList`1"), so the generic-argument suffix needs stripping too —
+        // this must match the bare base name that reference-side matching in
+        // CollectTypeNames/CollectNeighbours resolves to, or generic types silently drop out
+        // of the inbound-reference graph, the rel hypermedia links, and prominence scoring.
+        var angle = name.IndexOf('<');
+        if (angle > 0) name = name[..angle];
         var dot = name.LastIndexOf('.');
         return dot >= 0 ? name[(dot + 1)..] : name;
     }

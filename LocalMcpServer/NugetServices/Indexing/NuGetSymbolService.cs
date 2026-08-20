@@ -112,12 +112,14 @@ public sealed class NuGetSymbolService : INuGetSymbolService
         string? version = null,
         string? targetFramework = null,
         bool includePrerelease = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<string>? additionalPackageIds = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packageId);
 
-        var (context, indexError) = await TryEnsureIndexedAsync(packageId, version, targetFramework, includePrerelease, forceRebuild: false, cancellationToken)
+        var (context, indexError) = await TryEnsureIndexedAsync(packageId, version, targetFramework, includePrerelease, forceRebuild: false, cancellationToken, additionalPackageIds)
             .ConfigureAwait(false);
+        if (indexError is not null) return indexError;
         if (indexError is not null) return indexError;
 
         var effectiveLimit = Math.Clamp(limit <= 0 ? _options.DefaultFindResults : limit, 1, _options.MaxFindResults);
@@ -266,12 +268,14 @@ public sealed class NuGetSymbolService : INuGetSymbolService
         string? version = null,
         string? targetFramework = null,
         bool includePrerelease = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<string>? additionalPackageIds = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packageId);
 
-        var (context, indexError) = await TryEnsureIndexedAsync(packageId, version, targetFramework, includePrerelease, forceRebuild: refresh, cancellationToken)
+        var (context, indexError) = await TryEnsureIndexedAsync(packageId, version, targetFramework, includePrerelease, forceRebuild: refresh, cancellationToken, additionalPackageIds)
             .ConfigureAwait(false);
+        if (indexError is not null) return indexError;
         if (indexError is not null) return indexError;
         var outline = await _store.GetOutlineAsync(context.PkgVerTag, cancellationToken).ConfigureAwait(false);
         var writer = new BoundedMarkdownWriter(_options.MaxOutlineOutputChars);
@@ -321,14 +325,25 @@ public sealed class NuGetSymbolService : INuGetSymbolService
     /// </summary>
     private async Task<(PackageContext Context, string? Error)> TryEnsureIndexedAsync(
         string packageId, string? version, string? targetFramework, bool includePrerelease,
-        bool forceRebuild, CancellationToken cancellationToken)
+        bool forceRebuild, CancellationToken cancellationToken, IReadOnlyList<string>? additionalPackageIds = null)
     {
         try
         {
             var context = await EnsureIndexedAsync(
-                packageId, version, targetFramework, includePrerelease, forceRebuild, cancellationToken)
+                packageId, version, targetFramework, includePrerelease, forceRebuild, cancellationToken, additionalPackageIds)
                 .ConfigureAwait(false);
             return (context, null);
+        }
+        catch (MCP.Core.Exceptions.MissingSiblingAssembliesException ex)
+        {
+            // Distinct from the generic NuGetServiceException branch below: this failure is
+            // actionable on its own (it names exactly which assemblies are missing), so the
+            // message stands alone rather than being padded with "check the package id on
+            // nuget.org" — that advice is irrelevant here since the package id/version were fine;
+            // it's a transitive dependency this package doesn't declare directly.
+            _logger.LogInformation(ex, "Missing sibling assemblies for {PackageId}@{Version}: {Missing}",
+                packageId, version ?? "latest", string.Join(", ", ex.MissingAssemblyNames));
+            return (default, ex.Message);
         }
         catch (MCP.Core.Exceptions.NuGetServiceException ex)
         {
@@ -351,7 +366,7 @@ public sealed class NuGetSymbolService : INuGetSymbolService
 
     private async Task<PackageContext> EnsureIndexedAsync(
         string packageId, string? version, string? targetFramework, bool includePrerelease,
-        bool forceRebuild, CancellationToken cancellationToken)
+        bool forceRebuild, CancellationToken cancellationToken, IReadOnlyList<string>? additionalPackageIds = null)
     {
         var tfm = string.IsNullOrWhiteSpace(targetFramework) ? _options.DefaultTargetFramework : targetFramework;
         var probeTag = RedisSymbolKeys.PkgVerTag(packageId, string.IsNullOrWhiteSpace(version) ? "latest" : version, tfm);
@@ -386,7 +401,7 @@ public sealed class NuGetSymbolService : INuGetSymbolService
             try
             {
                 var metadata = await _loader
-                    .LoadPackageMetadata(packageId, version, tfm, includePrerelease, cancellationToken)
+                    .LoadPackageMetadata(packageId, version, tfm, includePrerelease, cancellationToken, forceRefresh: forceRebuild, additionalPackageIds: additionalPackageIds)
                     .ConfigureAwait(false);
 
                 var resolvedVersion = !string.IsNullOrWhiteSpace(metadata.ResolvedVersion)
